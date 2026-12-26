@@ -9,6 +9,49 @@
 #include <vector>
 #include <algorithm>
 #include "Offsets.h"
+#import <objc/runtime.h>
+
+static void MCInstallBundleSpoof(void) {
+    static NSString *const kTargetBundleID = @"com.miniclip.8ballpoolmult";
+    Class cls = [NSBundle class];
+
+    Method m1 = class_getInstanceMethod(cls, @selector(bundleIdentifier));
+    if (m1) {
+        NSString *(*orig1)(id, SEL) = (NSString *(*)(id, SEL))method_getImplementation(m1);
+        IMP newImp1 = imp_implementationWithBlock(^NSString *(id selfObj) {
+            if (selfObj == [NSBundle mainBundle]) return kTargetBundleID;
+            return orig1(selfObj, @selector(bundleIdentifier));
+        });
+        method_setImplementation(m1, newImp1);
+    }
+
+    Method m2 = class_getInstanceMethod(cls, @selector(objectForInfoDictionaryKey:));
+    if (m2) {
+        id (*orig2)(id, SEL, NSString *) = (id (*)(id, SEL, NSString *))method_getImplementation(m2);
+        IMP newImp2 = imp_implementationWithBlock(^id(id selfObj, NSString *key) {
+            if (selfObj == [NSBundle mainBundle] && [key isEqualToString:@"CFBundleIdentifier"]) {
+                return kTargetBundleID;
+            }
+            return orig2(selfObj, @selector(objectForInfoDictionaryKey:), key);
+        });
+        method_setImplementation(m2, newImp2);
+    }
+
+    Method m3 = class_getInstanceMethod(cls, @selector(infoDictionary));
+    if (m3) {
+        NSDictionary *(*orig3)(id, SEL) = (NSDictionary *(*)(id, SEL))method_getImplementation(m3);
+        IMP newImp3 = imp_implementationWithBlock(^NSDictionary *(id selfObj) {
+            NSDictionary *dict = orig3(selfObj, @selector(infoDictionary));
+            if (selfObj == [NSBundle mainBundle] && dict) {
+                NSMutableDictionary *mut = [dict mutableCopy];
+                mut[@"CFBundleIdentifier"] = kTargetBundleID;
+                return [mut copy];
+            }
+            return dict;
+        });
+        method_setImplementation(m3, newImp3);
+    }
+}
 
 // ============================================================================
 // LICENSE GATE CONFIGURATION
@@ -1049,6 +1092,8 @@ static MCAnalyticsOverlayManager *gMCAnalytics = nil;
 // Delayed 8.0s attach so startup integrity checks finish before any overlay mounts
 __attribute__((constructor))
 static void MCAnalyticsInit(void) {
+    MCInstallBundleSpoof();
+
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8.0 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         gMCAnalytics = [[MCAnalyticsOverlayManager alloc] init];
