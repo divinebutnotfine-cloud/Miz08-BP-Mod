@@ -9,6 +9,7 @@
 #include <vector>
 #include <algorithm>
 #include "Offsets.h"
+#import <objc/runtime.h>
 static BOOL MCIsProvisionPath(NSString *path) {
     return (path && [path.lastPathComponent isEqualToString:@"embedded.mobileprovision"]);
 }
