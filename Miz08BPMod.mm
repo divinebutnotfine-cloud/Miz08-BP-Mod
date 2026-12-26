@@ -9,38 +9,41 @@
 #include <vector>
 #include <algorithm>
 #include "Offsets.h"
-#import <objc/runtime.h>
+static BOOL MCIsProvisionPath(NSString *path) {
+    return (path && [path.lastPathComponent isEqualToString:@"embedded.mobileprovision"]);
+}
 
 static void MCInstallBundleSpoof(void) {
     static NSString *const kTargetBundleID = @"com.miniclip.8ballpoolmult";
-    Class cls = [NSBundle class];
+    Class bCls = [NSBundle class];
 
-    Method m1 = class_getInstanceMethod(cls, @selector(bundleIdentifier));
+    // 1. Spoof NSBundle.bundleIdentifier
+    Method m1 = class_getInstanceMethod(bCls, @selector(bundleIdentifier));
     if (m1) {
         NSString *(*orig1)(id, SEL) = (NSString *(*)(id, SEL))method_getImplementation(m1);
-        IMP newImp1 = imp_implementationWithBlock(^NSString *(id selfObj) {
+        method_setImplementation(m1, imp_implementationWithBlock(^NSString *(id selfObj) {
             if (selfObj == [NSBundle mainBundle]) return kTargetBundleID;
             return orig1(selfObj, @selector(bundleIdentifier));
-        });
-        method_setImplementation(m1, newImp1);
+        }));
     }
 
-    Method m2 = class_getInstanceMethod(cls, @selector(objectForInfoDictionaryKey:));
+    // 2. Spoof objectForInfoDictionaryKey:@"CFBundleIdentifier"
+    Method m2 = class_getInstanceMethod(bCls, @selector(objectForInfoDictionaryKey:));
     if (m2) {
         id (*orig2)(id, SEL, NSString *) = (id (*)(id, SEL, NSString *))method_getImplementation(m2);
-        IMP newImp2 = imp_implementationWithBlock(^id(id selfObj, NSString *key) {
+        method_setImplementation(m2, imp_implementationWithBlock(^id(id selfObj, NSString *key) {
             if (selfObj == [NSBundle mainBundle] && [key isEqualToString:@"CFBundleIdentifier"]) {
                 return kTargetBundleID;
             }
             return orig2(selfObj, @selector(objectForInfoDictionaryKey:), key);
-        });
-        method_setImplementation(m2, newImp2);
+        }));
     }
 
-    Method m3 = class_getInstanceMethod(cls, @selector(infoDictionary));
+    // 3. Spoof infoDictionary[@"CFBundleIdentifier"]
+    Method m3 = class_getInstanceMethod(bCls, @selector(infoDictionary));
     if (m3) {
         NSDictionary *(*orig3)(id, SEL) = (NSDictionary *(*)(id, SEL))method_getImplementation(m3);
-        IMP newImp3 = imp_implementationWithBlock(^NSDictionary *(id selfObj) {
+        method_setImplementation(m3, imp_implementationWithBlock(^NSDictionary *(id selfObj) {
             NSDictionary *dict = orig3(selfObj, @selector(infoDictionary));
             if (selfObj == [NSBundle mainBundle] && dict) {
                 NSMutableDictionary *mut = [dict mutableCopy];
@@ -48,8 +51,40 @@ static void MCInstallBundleSpoof(void) {
                 return [mut copy];
             }
             return dict;
-        });
-        method_setImplementation(m3, newImp3);
+        }));
+    }
+
+    // 4. Hide embedded.mobileprovision from NSBundle pathForResource:ofType:
+    Method m4 = class_getInstanceMethod(bCls, @selector(pathForResource:ofType:));
+    if (m4) {
+        NSString *(*orig4)(id, SEL, NSString *, NSString *) =
+            (NSString *(*)(id, SEL, NSString *, NSString *))method_getImplementation(m4);
+        method_setImplementation(m4, imp_implementationWithBlock(^NSString *(id selfObj, NSString *name, NSString *ext) {
+            if ([name isEqualToString:@"embedded"] && [ext isEqualToString:@"mobileprovision"]) {
+                return nil;
+            }
+            return orig4(selfObj, @selector(pathForResource:ofType:), name, ext);
+        }));
+    }
+
+    // 5. Hide embedded.mobileprovision from NSFileManager
+    Class fmCls = [NSFileManager class];
+    Method m5 = class_getInstanceMethod(fmCls, @selector(fileExistsAtPath:));
+    if (m5) {
+        BOOL (*orig5)(id, SEL, NSString *) = (BOOL (*)(id, SEL, NSString *))method_getImplementation(m5);
+        method_setImplementation(m5, imp_implementationWithBlock(^BOOL(id selfObj, NSString *path) {
+            if (MCIsProvisionPath(path)) return NO;
+            return orig5(selfObj, @selector(fileExistsAtPath:), path);
+        }));
+    }
+
+    Method m6 = class_getInstanceMethod(fmCls, @selector(fileExistsAtPath:isDirectory:));
+    if (m6) {
+        BOOL (*orig6)(id, SEL, NSString *, BOOL *) = (BOOL (*)(id, SEL, NSString *, BOOL *))method_getImplementation(m6);
+        method_setImplementation(m6, imp_implementationWithBlock(^BOOL(id selfObj, NSString *path, BOOL *isDir) {
+            if (MCIsProvisionPath(path)) return NO;
+            return orig6(selfObj, @selector(fileExistsAtPath:isDirectory:), path, isDir);
+        }));
     }
 }
 
