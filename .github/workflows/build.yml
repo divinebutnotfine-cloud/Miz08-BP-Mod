@@ -1,0 +1,124 @@
+name: Build & Inject Miz0 8BP Stealth
+
+on:
+  push:
+  workflow_dispatch:
+    inputs:
+      ipa_url:
+        description: "Direct download URL to a clean decrypted 8 Ball Pool .ipa (leave blank for .dylib only)"
+        required: false
+        default: ""
+        type: string
+      custom_name:
+        description: "Optional Home Screen name (leave blank to keep original '8 Ball Pool')"
+        required: false
+        default: ""
+        type: string
+      custom_bundle_id:
+        description: "Leave BLANK to keep original Miniclip Bundle ID (recommended for lower ban risk)"
+        required: false
+        default: ""
+        type: string
+      strip_extensions:
+        description: "Remove PlugIns/Watch extensions to save BariStore weekly App IDs"
+        required: false
+        default: true
+        type: boolean
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Compile libMetricsKit.dylib (ARM64 Stealth Build)
+        run: |
+          xcrun -sdk iphoneos clang++ \
+            -arch arm64 \
+            -miphoneos-version-min=15.0 \
+            -dynamiclib \
+            -fobjc-arc \
+            -fvisibility=hidden \
+            -O2 \
+            -framework UIKit \
+            -framework Foundation \
+            -framework QuartzCore \
+            -framework CoreGraphics \
+            -install_name @executable_path/Frameworks/libMetricsKit.dylib \
+            -o libMetricsKit.dylib \
+            Miz08BPMod.mm
+          strip -x libMetricsKit.dylib
+
+      - name: Upload libMetricsKit.dylib
+        uses: actions/upload-artifact@v7
+        with:
+          path: libMetricsKit.dylib
+          archive: false
+          retention-days: 7
+
+      - name: Build insert_dylib & Inject Into Clean IPA
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.ipa_url != '' }}
+        env:
+          IPA_URL: ${{ inputs.ipa_url }}
+          CUSTOM_NAME: ${{ inputs.custom_name }}
+          CUSTOM_BUNDLE_ID: ${{ inputs.custom_bundle_id }}
+          STRIP_EXTENSIONS: ${{ inputs.strip_extensions }}
+        run: |
+          set -euo pipefail
+
+          git clone --depth 1 https://github.com/tyilo/insert_dylib.git /tmp/insert_dylib_src
+          MAIN_C=$(find /tmp/insert_dylib_src -name "main.c" | head -n 1)
+          clang -O2 "$MAIN_C" -o /tmp/insert_dylib
+
+          curl -fL --retry 3 "$IPA_URL" -o input.ipa
+          if ! file input.ipa | grep -qi "zip"; then
+            echo "ERROR: The URL did not return a valid .ipa archive."
+            exit 1
+          fi
+
+          unzip -q input.ipa -d workdir
+          rm -f input.ipa
+
+          APP_DIR=$(find workdir/Payload -maxdepth 1 -name "*.app" | head -n 1)
+          if [ -z "$APP_DIR" ]; then
+            echo "ERROR: No .app bundle found inside Payload/."
+            exit 1
+          fi
+
+          PLIST="$APP_DIR/Info.plist"
+          EXEC_NAME=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$PLIST")
+          BINARY_PATH="$APP_DIR/$EXEC_NAME"
+
+          rm -rf "$APP_DIR/_CodeSignature" "$APP_DIR/embedded.mobileprovision"
+          if [ "$STRIP_EXTENSIONS" = "true" ]; then
+            rm -rf "$APP_DIR/PlugIns" "$APP_DIR/Watch"
+          fi
+
+          if [ -n "$CUSTOM_NAME" ]; then
+            /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName $CUSTOM_NAME" "$PLIST" 2>/dev/null || \
+            /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string $CUSTOM_NAME" "$PLIST"
+          fi
+
+          if [ -n "$CUSTOM_BUNDLE_ID" ]; then
+            /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $CUSTOM_BUNDLE_ID" "$PLIST"
+          fi
+
+          mkdir -p "$APP_DIR/Frameworks"
+          cp libMetricsKit.dylib "$APP_DIR/Frameworks/libMetricsKit.dylib"
+
+          /tmp/insert_dylib --strip-codesig --inplace --all-yes \
+            "@executable_path/Frameworks/libMetricsKit.dylib" \
+            "$BINARY_PATH"
+
+          otool -L "$BINARY_PATH" | grep "libMetricsKit.dylib"
+
+          (cd workdir && zip -qry -1 ../8BP_Stealth_Patched.ipa Payload)
+          rm -rf workdir
+
+      - name: Upload Patched IPA
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.ipa_url != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          path: 8BP_Stealth_Patched.ipa
+          archive: false
+          retention-days: 1
