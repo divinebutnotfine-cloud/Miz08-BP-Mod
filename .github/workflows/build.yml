@@ -60,8 +60,8 @@ jobs:
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.ipa_url != '' }}
         env:
           IPA_URL: ${{ https://pixeldrain.com/api/file/TaccqUBn?download }}
-          CUSTOM_NAME: ${{ inputs.custom_name }}
-          CUSTOM_BUNDLE_ID: ${{ inputs.custom_bundle_id }}
+          CUSTOM_NAME: ${{  }}
+          CUSTOM_BUNDLE_ID: ${{  }}
           STRIP_EXTENSIONS: ${{ inputs.strip_extensions }}
         run: |
           set -euo pipefail
